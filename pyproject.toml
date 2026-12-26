@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "step-file-inspector"
+version = "0.1.0"
+description = "Local preflight checks for STEP geometry and CAD file batches"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["cadquery-ocp>=7.8.1.1,<7.9"]
+
+[project.scripts]
+step-inspector = "step_inspector.__main__:main"
+
+[tool.setuptools]
+packages = ["step_inspector"]
