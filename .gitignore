@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+.venv/
+build/
+dist/
+*.[sS][tT][pP]
+*.[sS][tT][eE][pP]
+*.csv
+*.json
+*.log
+.env*
