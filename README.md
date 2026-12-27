@@ -2,6 +2,8 @@
 
 Check a folder of STEP exports before sending it to CAM, a quoting tool or a dataset pipeline. Get one row per file with dimensions, topology, duplicate detection and reasons to open a model in CAD. Everything runs locally.
 
+**[View a real five-file report](examples/REPORT.md)** · [Reproduce the demo](#five-file-demo) · [Python API](#python)
+
 ## Quick start
 
 Use Python 3.11 or 3.12 with a compatible cadquery-ocp wheel. From the repository root in a virtual environment run:
@@ -14,6 +16,39 @@ python -m unittest discover -s tests -v
 ```
 
 On Windows PowerShell 5, use `step-inspector drawings --format csv | Set-Content -Encoding utf8 report.csv` for a UTF-8 file. Native reader diagnostics go to stderr in the CLI. For untrusted files, use a disposable, isolated environment with resource limits. A native reader crash or hang can interrupt a batch.
+
+## Five-file demo
+
+Run these commands from the repository root after installing the package. Choose a new directory.
+The demo generates a block, an exact copy, an isolated face, a two-body assembly and an intentionally broken file.
+
+```sh
+python -m examples.demo_batch sample-batch
+step-inspector sample-batch --format markdown > review.md
+step-inspector sample-batch --format triage > facts.json
+```
+
+Both scans intentionally exit with code **1** because the batch includes flagged files.
+An error from the CAD reader on the last fixture is expected. Open [the sample report](examples/REPORT.md)
+to check the results. The test suite regenerates it and compares every row.
+
+The first two exports both pass and refer to identical bytes. A duplicate is a reason to
+check quantity with the sender. It is never an instruction to delete a file. The surface
+has measurable area but no solid volume. The two-body assembly needs a decision about
+which bodies are in scope.
+
+### Choosing what to share
+
+| Format | Contents | Typical use |
+| --- | --- | --- |
+| `json` or `csv` | Full local measurements, paths relative to the input and file hashes | CAD review and internal batch checks |
+| `markdown` | Short report, batch IDs, flags and suggested actions | Code review and issue triage |
+| `triage` | Compact JSON with the same allowlisted facts | Downstream tools that only need review decisions |
+
+IDs such as `F001` follow scan order and can change when files are added. Keep the full report
+locally to map the rows back. The compact outputs omit filenames, hashes and measurements.
+Issue patterns and file counts can still be confidential. Review the output before sharing.
+Keep diagnostic stderr separate as it may include paths. No format sends data to a service.
 
 ## Python
 
