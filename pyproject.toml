@@ -4,11 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "step-file-inspector"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local preflight checks for STEP geometry and CAD file batches"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["cadquery-ocp>=7.8.1.1,<7.9"]
+
+[project.urls]
+Repository = "https://github.com/chetilyas-beep/step-file-inspector"
+Issues = "https://github.com/chetilyas-beep/step-file-inspector/issues"
 
 [project.scripts]
 step-inspector = "step_inspector.__main__:main"
