@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 from .core import scan
+from .report import markdown, triage
 
 
 def cell(value):
@@ -19,7 +20,9 @@ def cell(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, help="STEP file or directory")
-    parser.add_argument("--format", choices=("json", "csv"), default="json")
+    parser.add_argument("--format", choices=("json", "csv", "markdown", "triage"),
+                        default="json", help="Full JSON/CSV or compact Markdown/triage JSON "
+                        "without names, hashes or measurements")
     args = parser.parse_args()
     if not args.path.exists():
         parser.error("Input does not exist")
@@ -33,8 +36,11 @@ def main():
         os.close(saved)
     if not rows:
         parser.error("No STEP files found")
-    if args.format == "json":
-        print(json.dumps(rows, indent=2, allow_nan=False))
+    if args.format == "markdown":
+        sys.stdout.buffer.write(markdown(rows).encode("utf-8"))
+    elif args.format in {"json", "triage"}:
+        data = rows if args.format == "json" else list(triage(rows))
+        print(json.dumps(data, indent=2, allow_nan=False))
     else:
         columns = ("file status issues roots transferred valid solids shells faces edges "
                    "x_mm y_mm z_mm area_mm2 volume_mm3 duplicate_of sha256").split()
