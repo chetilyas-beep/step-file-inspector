@@ -1,7 +1,11 @@
 """One report per file, including transfer and validation failures."""
-from pathlib import Path
 import hashlib
+import json
 import math
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 
 def inspect_step(path):
@@ -54,11 +58,11 @@ def inspect_step(path):
             return items
 
         solids = entities(TopAbs_SOLID)
-        row.update(solids=solids.Extent(), shells=entities(TopAbs_SHELL).Extent(),
+        shells = entities(TopAbs_SHELL)
+        row.update(solids=solids.Extent(), shells=shells.Extent(),
                    faces=entities(TopAbs_FACE).Extent(), edges=entities(TopAbs_EDGE).Extent())
         if not row["solids"]:
             issues.append("no_solid")
-        shells = entities(TopAbs_SHELL)
         if any(not BRep_Tool.IsClosed_s(shells.FindKey(i))
                for i in range(1, shells.Extent() + 1)):
             issues.append("open_shell")
@@ -76,10 +80,11 @@ def inspect_step(path):
             issues.append("unbounded_or_empty")
         else:
             coords = box.Get()
-            for i, axis in enumerate("xyz"):
-                row[axis + "_mm"] = coords[i + 3] - coords[i]
-            if not all(math.isfinite(x) for x in coords):
-                return dict(file=path.name, status="error", issues=["nonfinite_bounds"])
+            spans = [coords[i + 3] - coords[i] for i in range(3)]
+            if not all(math.isfinite(x) for x in spans):
+                issues.append("nonfinite_bounds")
+                return row
+            row.update(zip(("x_mm", "y_mm", "z_mm"), spans))
         if row["valid"] and row["faces"]:
             props = GProp_GProps()
             BRepGProp.SurfaceProperties_s(shape, props, 1e-8, False)
@@ -101,15 +106,67 @@ def inspect_step(path):
     return row
 
 
-def scan(path):
-    """Yield reports in stable order. Only identical bytes count as duplicates."""
+def _failed(path, issue):
+    return dict(file=path.name, status="error", issues=[issue])
+
+
+def _isolated(path, timeout):
+    # Use this copy of the module even in a source checkout. Keep the input
+    # directory out of the worker's default import search path.
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-P", str(Path(__file__).resolve()), str(path)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return _failed(path, "reader_timeout")
+    except OSError:
+        return _failed(path, "worker_unavailable")
+    if proc.returncode:
+        return _failed(path, "worker_failed")
+    try:
+        row = json.loads(proc.stdout)
+    except ValueError:
+        return _failed(path, "worker_failed")
+    if (not isinstance(row, dict) or row.get("file") != path.name
+            or row.get("status") not in ("ok", "review", "error")
+            or not isinstance(row.get("issues"), list)):
+        return _failed(path, "worker_failed")
+    return row
+
+
+def _inspect(path, timeout, max_bytes):
+    if max_bytes is not None:
+        try:
+            if path.stat().st_size > max_bytes:
+                return _failed(path, "file_too_large")
+        except OSError:
+            return _failed(path, "stat_failed")
+    if timeout is not None:
+        return _isolated(path, timeout)
+    return inspect_step(path)
+
+
+def scan(path, *, timeout=None, max_bytes=None):
+    """Yield reports in stable order. Only identical bytes count as duplicates.
+
+    Set timeout in seconds to run each file in a fresh process. Set max_bytes
+    to skip oversized inputs before hashing or importing them. Neither limit
+    is enabled by default. Process isolation is not a security sandbox.
+    """
+    if timeout is not None and (isinstance(timeout, bool)
+                                or not isinstance(timeout, (int, float))
+                                or not math.isfinite(timeout) or timeout <= 0):
+        raise ValueError("timeout must be a finite positive number of seconds")
+    if max_bytes is not None and (type(max_bytes) is not int or max_bytes <= 0):
+        raise ValueError("max_bytes must be a positive integer")
     root = Path(path)
     paths = [root] if root.is_file() else sorted(
         p for p in root.rglob("*") if p.suffix.lower() in {".stp", ".step"}
         and not p.is_symlink() and p.is_file())
     seen = {}
     for item in paths:
-        row = inspect_step(item)
+        row = _inspect(item, timeout, max_bytes)
         if root.is_dir():
             row["file"] = item.relative_to(root).as_posix()
         digest = row.get("sha256")
@@ -118,3 +175,11 @@ def scan(path):
         elif digest:
             seen[digest] = row["file"]
         yield row
+
+
+if __name__ == "__main__":
+    # Private worker protocol. Reserve the original pipe for one JSON record.
+    # Redirect native CAD diagnostics before importing any bindings.
+    with os.fdopen(os.dup(1), "w", encoding="ascii") as result:
+        os.dup2(2, 1)
+        json.dump(inspect_step(sys.argv[1]), result, allow_nan=False)
